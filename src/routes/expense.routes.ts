@@ -1,12 +1,24 @@
 import { Router } from "express";
 import { authenticate } from "../middleware/auth.middleware";
-import { addExpense, getBalances, getRecent } from "../controllers/expense.controller";
+import {
+  addExpense,
+  getBalances,
+  getRecent,
+  listGroupBalances,
+  listGroupExpenses,
+} from "../controllers/expense.controller";
 
 
 const router = Router();
 
 // Create an expense in a group  ->  POST /api/groups/:groupId/expenses
 router.post("/:groupId/expenses", authenticate, addExpense);
+
+// All expenses of one group  ->  GET /api/groups/:groupId/expenses
+router.get("/:groupId/expenses", authenticate, listGroupExpenses);
+
+// Every member's balance in one group  ->  GET /api/groups/:groupId/balances
+router.get("/:groupId/balances", authenticate, listGroupBalances);
 
 export default router;
 

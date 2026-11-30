@@ -1,6 +1,12 @@
 
 import type { Request, Response } from "express";
-import { createExpense, getMyBalances, getRecentExpenses } from "../services/expense.service";
+import {
+  createExpense,
+  getGroupBalances,
+  getGroupExpenses,
+  getMyBalances,
+  getRecentExpenses,
+} from "../services/expense.service";
 
 export const addExpense = async (req: Request, res: Response) => {
   try {
@@ -147,5 +153,66 @@ export const getBalances = async (req: Request, res: Response) => {
   } catch (error) {
     console.error("Get balances error:", error);
     return res.status(500).json({ message: "Failed to fetch balances" });
+  }
+};
+
+// All expenses of one group  ->  GET /api/groups/:groupId/expenses
+export const listGroupExpenses = async (req: Request, res: Response) => {
+  try {
+    const userId = res.locals.userId;
+    const groupId = req.params.groupId;
+
+    if (typeof userId !== "string") {
+      return res.status(401).json({ message: "Authentication required" });
+    }
+
+    if (typeof groupId !== "string" || !groupId.trim()) {
+      return res.status(400).json({ message: "Group ID is required" });
+    }
+
+    const expenses = await getGroupExpenses(groupId, userId);
+
+    return res.status(200).json({
+      message: "Group expenses retrieved successfully",
+      expenses,
+    });
+  } catch (error) {
+    // Thrown by ensureGroupMember when the user is not in this group
+    if (error instanceof Error && error.message === "GROUP_ACCESS_DENIED") {
+      return res.status(403).json({ message: "You are not a member of this group" });
+    }
+
+    console.error("Get group expenses error:", error);
+    return res.status(500).json({ message: "Failed to fetch group expenses" });
+  }
+};
+
+// Every member's balance in one group  ->  GET /api/groups/:groupId/balances
+export const listGroupBalances = async (req: Request, res: Response) => {
+  try {
+    const userId = res.locals.userId;
+    const groupId = req.params.groupId;
+
+    if (typeof userId !== "string") {
+      return res.status(401).json({ message: "Authentication required" });
+    }
+
+    if (typeof groupId !== "string" || !groupId.trim()) {
+      return res.status(400).json({ message: "Group ID is required" });
+    }
+
+    const balances = await getGroupBalances(groupId, userId);
+
+    return res.status(200).json({
+      message: "Group balances retrieved successfully",
+      balances,
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === "GROUP_ACCESS_DENIED") {
+      return res.status(403).json({ message: "You are not a member of this group" });
+    }
+
+    console.error("Get group balances error:", error);
+    return res.status(500).json({ message: "Failed to fetch group balances" });
   }
 };

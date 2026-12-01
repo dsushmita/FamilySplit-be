@@ -2,6 +2,7 @@
 import type { Request, Response } from "express";
 import {
   createExpense,
+  deleteExpense,
   getGroupBalances,
   getGroupExpenses,
   getMyBalances,
@@ -214,5 +215,38 @@ export const listGroupBalances = async (req: Request, res: Response) => {
 
     console.error("Get group balances error:", error);
     return res.status(500).json({ message: "Failed to fetch group balances" });
+  }
+};
+
+// Delete one expense (only the person who paid it)  ->  DELETE /api/expenses/:expenseId
+export const removeExpense = async (req: Request, res: Response) => {
+  try {
+    const userId = res.locals.userId;
+    const expenseId = req.params.expenseId;
+
+    if (typeof userId !== "string") {
+      return res.status(401).json({ message: "Authentication required" });
+    }
+
+    if (typeof expenseId !== "string" || !expenseId.trim()) {
+      return res.status(400).json({ message: "Expense ID is required" });
+    }
+
+    await deleteExpense(expenseId, userId);
+
+    return res.status(200).json({ message: "Expense deleted successfully" });
+  } catch (error) {
+    if (error instanceof Error) {
+      switch (error.message) {
+        case "EXPENSE_NOT_FOUND":
+          return res.status(404).json({ message: "Expense not found" });
+
+        case "NOT_EXPENSE_PAYER":
+          return res.status(403).json({ message: "Only the person who paid can delete this expense" });
+      }
+    }
+
+    console.error("Delete expense error:", error);
+    return res.status(500).json({ message: "Failed to delete expense" });
   }
 };

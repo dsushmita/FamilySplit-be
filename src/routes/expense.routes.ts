@@ -6,6 +6,7 @@ import {
   getRecent,
   listGroupBalances,
   listGroupExpenses,
+  removeExpense,
 } from "../controllers/expense.controller";
 
 
@@ -30,3 +31,6 @@ expenseListRouter.get("/recent", authenticate, getRecent);
 
 // My balances in all groups  ->  GET /api/expenses/balances
 expenseListRouter.get("/balances", authenticate, getBalances);
+
+// Delete an expense (only the payer)  ->  DELETE /api/expenses/:expenseId
+expenseListRouter.delete("/:expenseId", authenticate, removeExpense);

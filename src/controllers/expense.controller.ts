@@ -125,7 +125,7 @@ export const getRecent = async (req: Request, res: Response) => {
       return res.status(401).json({ message: "Authentication required" });
     }
 
-    const expenses = await getRecentExpenses(userId);
+    const expenses = await getRecentExpenses(userId, 5); // only the latest 5
 
     return res.status(200).json({
       message: "Recent expenses retrieved successfully",
@@ -248,5 +248,26 @@ export const removeExpense = async (req: Request, res: Response) => {
 
     console.error("Delete expense error:", error);
     return res.status(500).json({ message: "Failed to delete expense" });
+  }
+};
+
+// All expenses from all my groups  ->  GET /api/expenses
+export const getAllExpenses = async (req: Request, res: Response) => {
+  try {
+    const userId = res.locals.userId;
+
+    if (typeof userId !== "string") {
+      return res.status(401).json({ message: "Authentication required" });
+    }
+
+    const expenses = await getRecentExpenses(userId); // no limit = all
+
+    return res.status(200).json({
+      message: "Expenses retrieved successfully",
+      expenses,
+    });
+  } catch (error) {
+    console.error("Get all expenses error:", error);
+    return res.status(500).json({ message: "Failed to fetch expenses" });
   }
 };

@@ -291,9 +291,10 @@ export const getGroupBalances = async (groupId: string, userId: string) => {
 };
 
 
-// Get the newest expenses from ALL groups the user belongs to.
-// Used by: GET /api/expenses/recent (Dashboard "Recent Expenses")
-export const getRecentExpenses = async (userId: string) => {
+// Get expenses from ALL groups the user belongs to, newest first.
+// limit = how many to return (leave it out to get all of them).
+// Used by: GET /api/expenses/recent (latest 5, Dashboard) and GET /api/expenses (all)
+export const getRecentExpenses = async (userId: string, limit?: number) => {
   return await prisma.expense.findMany({
     // only expenses in groups where this user is a member
     where: { group: { members: { some: { userId } } } },
@@ -302,7 +303,7 @@ export const getRecentExpenses = async (userId: string) => {
       group: { select: { id: true, name: true } }, // + group name for the card
     },
     orderBy: { createdAt: "desc" }, // newest first
-    take: 5,                        // only the latest 5
+    take: limit,                    // undefined = no limit
   });
 };
 // My balance in every group I belong to, plus overall totals.

@@ -2,6 +2,7 @@ import { Router } from "express";
 import { authenticate } from "../middleware/auth.middleware";
 import {
   addExpense,
+  getAllExpenses,
   getBalances,
   getRecent,
   listGroupBalances,
@@ -25,6 +26,9 @@ export default router;
 
 // Routes under /api/expenses
 export const expenseListRouter = Router();
+
+// All expenses from all my groups  ->  GET /api/expenses
+expenseListRouter.get("/", authenticate, getAllExpenses);
 
 // Latest expenses from all my groups  ->  GET /api/expenses/recent
 expenseListRouter.get("/recent", authenticate, getRecent);

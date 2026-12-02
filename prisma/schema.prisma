@@ -25,6 +25,10 @@ model User {
   // Expenses this user paid for, and their share of expenses.
   paidExpenses  Expense[]      @relation("ExpensePayer")
   expenseSplits ExpenseSplit[]
+
+  // Settle-up payments this user sent / received.
+  settlementsPaid     Settlement[] @relation("SettlementFrom")
+  settlementsReceived Settlement[] @relation("SettlementTo")
 }
 
 model Group {
@@ -41,6 +45,9 @@ model Group {
 
   // Expenses recorded in this group.
   expenses Expense[]
+
+  // Settle-up payments made in this group.
+  settlements Settlement[]
 }
 
 model GroupMember {
@@ -85,4 +92,23 @@ model ExpenseSplit {
   user   User @relation(fields: [userId], references: [id])
 
   @@unique([expenseId, userId])
+}
+
+// A "settle up" payment: one member pays another member back.
+// Example: Sita pays Ram 100.00 in "Family Trip" -> fromUser = Sita, toUser = Ram.
+model Settlement {
+  id        String   @id @default(uuid())
+  amount    Decimal  @db.Decimal(12, 2)
+  createdAt DateTime @default(now())
+
+  groupId String
+  group   Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  // Person who PAID the money back
+  fromUserId String
+  fromUser   User @relation("SettlementFrom", fields: [fromUserId], references: [id])
+
+  // Person who RECEIVED the money
+  toUserId String
+  toUser   User @relation("SettlementTo", fields: [toUserId], references: [id])
 }

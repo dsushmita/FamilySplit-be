@@ -2,9 +2,11 @@
 import type { Request, Response } from "express";
 import {
   createExpense,
+  createSettlement,
   deleteExpense,
   getGroupBalances,
   getGroupExpenses,
+  getGroupSettlements,
   getMyBalances,
   getRecentExpenses,
 } from "../services/expense.service";
@@ -269,5 +271,87 @@ export const getAllExpenses = async (req: Request, res: Response) => {
   } catch (error) {
     console.error("Get all expenses error:", error);
     return res.status(500).json({ message: "Failed to fetch expenses" });
+  }
+};
+
+// Settle up: I pay another member back  ->  POST /api/groups/:groupId/settlements
+// Body: { "toUserId": "...", "amount": 100 }
+export const addSettlement = async (req: Request, res: Response) => {
+  try {
+    const userId = res.locals.userId; // me = the person paying
+    const groupId = req.params.groupId;
+    const { toUserId, amount } = req.body ?? {};
+
+    if (typeof userId !== "string") {
+      return res.status(401).json({ message: "Authentication required" });
+    }
+
+    if (typeof groupId !== "string" || !groupId.trim()) {
+      return res.status(400).json({ message: "Group ID is required" });
+    }
+
+    if (typeof toUserId !== "string" || !toUserId.trim()) {
+      return res.status(400).json({ message: "Please choose who you paid" });
+    }
+
+    if (typeof amount !== "number" && typeof amount !== "string") {
+      return res.status(400).json({ message: "Amount is required" });
+    }
+
+    const settlement = await createSettlement(groupId, userId, toUserId, amount);
+
+    return res.status(201).json({
+      message: "Payment recorded successfully",
+      settlement,
+    });
+  } catch (error) {
+    if (error instanceof Error) {
+      switch (error.message) {
+        case "GROUP_ACCESS_DENIED":
+          return res.status(403).json({ message: "You are not a member of this group" });
+
+        case "CANNOT_PAY_YOURSELF":
+          return res.status(400).json({ message: "You can't pay yourself" });
+
+        case "RECEIVER_NOT_GROUP_MEMBER":
+          return res.status(400).json({ message: "That person is not in this group" });
+
+        case "INVALID_AMOUNT":
+          return res.status(400).json({ message: "Amount must be a positive number with max 2 decimals" });
+      }
+    }
+
+    console.error("Create settlement error:", error);
+    return res.status(500).json({ message: "Failed to record payment" });
+  }
+};
+
+// Payment history of a group  ->  GET /api/groups/:groupId/settlements
+export const listGroupSettlements = async (req: Request, res: Response) => {
+  try {
+    const userId = res.locals.userId;
+    const groupId = req.params.groupId;
+
+    if (typeof userId !== "string") {
+      return res.status(401).json({ message: "Authentication required" });
+    }
+
+    if (typeof groupId !== "string" || !groupId.trim()) {
+      return res.status(400).json({ message: "Group ID is required" });
+    }
+
+    const settlements = await getGroupSettlements(groupId, userId);
+
+    return res.status(200).json({
+      message: "Settlements retrieved successfully",
+      settlements,
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === "GROUP_ACCESS_DENIED") {
+      return res.status(403).json({ message: "You are not a member of this group" });
+    }
+
+    console.error("Get settlements error:", error);
+    return res.status(500).json({ message: "Failed to fetch settlements" });
   }
 };

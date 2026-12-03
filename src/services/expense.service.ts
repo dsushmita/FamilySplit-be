@@ -242,8 +242,8 @@ export const deleteExpense = async (expenseId: string, userId: string) => {
 export const getGroupBalances = async (groupId: string, userId: string) => {
   await ensureGroupMember(groupId, userId);
 
-  // Load members and all expenses (with splits) of the group.
-  const [members, expenses] = await Promise.all([
+  // Load members, all expenses (with splits) and all settle-up payments of the group.
+  const [members, expenses, settlements] = await Promise.all([
     prisma.groupMember.findMany({
       where: { groupId },
       select: { user: { select: { id: true, name: true, email: true } } },
@@ -256,36 +256,61 @@ export const getGroupBalances = async (groupId: string, userId: string) => {
         splits: { select: { userId: true, amount: true } },
       },
     }),
+    prisma.settlement.findMany({
+      where: { groupId },
+      select: { fromUserId: true, toUserId: true, amount: true },
+    }),
   ]);
 
-  // Map of userId -> { paid, owed } in cents. Start everyone at 0.
-  const totals = new Map<string, { paid: number; owed: number }>();
+  // Map of userId -> totals in cents. Start everyone at 0.
+  //   paid / owed         -> from expenses
+  //   sent / received     -> from settle-up payments
+  type Totals = { paid: number; owed: number; sent: number; received: number };
+  const empty = (): Totals => ({ paid: 0, owed: 0, sent: 0, received: 0 });
+
+  const totals = new Map<string, Totals>();
   for (const member of members) {
-    totals.set(member.user.id, { paid: 0, owed: 0 });
+    totals.set(member.user.id, empty());
   }
 
   // Add up what each person paid and what each person's share was.
   // (?? handles a user who has expenses but already left the group.)
   for (const expense of expenses) {
-    const payer = totals.get(expense.paidById) ?? { paid: 0, owed: 0 };
+    const payer = totals.get(expense.paidById) ?? empty();
     payer.paid += decimalToCents(expense.amount);
     totals.set(expense.paidById, payer);
 
     for (const split of expense.splits) {
-      const person = totals.get(split.userId) ?? { paid: 0, owed: 0 };
+      const person = totals.get(split.userId) ?? empty();
       person.owed += decimalToCents(split.amount);
       totals.set(split.userId, person);
     }
   }
 
+  // Settle-up payments: Sita pays Ram 100
+  //   Sita (from) sent 100     -> her balance goes UP   (she owes less)
+  //   Ram  (to)   received 100 -> his balance goes DOWN (he is owed less)
+  for (const settlement of settlements) {
+    const cents = decimalToCents(settlement.amount);
+
+    const from = totals.get(settlement.fromUserId) ?? empty();
+    from.sent += cents;
+    totals.set(settlement.fromUserId, from);
+
+    const to = totals.get(settlement.toUserId) ?? empty();
+    to.received += cents;
+    totals.set(settlement.toUserId, to);
+  }
+
   // Build the response. Amounts go back as strings like "200.00".
+  //   balance = paid - shares + sent - received
   return members.map(({ user }) => {
-    const { paid, owed } = totals.get(user.id) ?? { paid: 0, owed: 0 };
+    const { paid, owed, sent, received } = totals.get(user.id) ?? empty();
     return {
       user,
       totalPaid: fromCents(paid),
       totalShare: fromCents(owed),
-      balance: fromCents(paid - owed),
+      balance: fromCents(paid - owed + sent - received),
     };
   });
 };
@@ -309,8 +334,8 @@ export const getRecentExpenses = async (userId: string, limit?: number) => {
 // My balance in every group I belong to, plus overall totals.
 // Used by: GET /api/expenses/balances (Dashboard cards)
 export const getMyBalances = async (userId: string) => {
-  // Load 3 lists at the same time
-  const [memberships, paidExpenses, myShares] = await Promise.all([
+  // Load 5 lists at the same time
+  const [memberships, paidExpenses, myShares, sentPayments, receivedPayments] = await Promise.all([
     // groups I belong to
     prisma.groupMember.findMany({ where: { userId }, select: { groupId: true } }),
     // expenses I paid
@@ -320,6 +345,10 @@ export const getMyBalances = async (userId: string) => {
       where: { userId },
       select: { amount: true, expense: { select: { groupId: true } } },
     }),
+    // settle-up payments I sent
+    prisma.settlement.findMany({ where: { fromUserId: userId }, select: { groupId: true, amount: true } }),
+    // settle-up payments I received
+    prisma.settlement.findMany({ where: { toUserId: userId }, select: { groupId: true, amount: true } }),
   ]);
 
   // groupId -> my balance in cents. Start every group at 0.
@@ -343,6 +372,20 @@ export const getMyBalances = async (userId: string) => {
     }
   }
 
+  // + settle-up payments I sent (I owe less now)
+  for (const payment of sentPayments) {
+    if (balances.has(payment.groupId)) {
+      balances.set(payment.groupId, (balances.get(payment.groupId) ?? 0) + decimalToCents(payment.amount));
+    }
+  }
+
+  // − settle-up payments I received (I am owed less now)
+  for (const payment of receivedPayments) {
+    if (balances.has(payment.groupId)) {
+      balances.set(payment.groupId, (balances.get(payment.groupId) ?? 0) - decimalToCents(payment.amount));
+    }
+  }
+
   // Add up the totals for the Dashboard cards
   let toPayCents = 0;
   let toReceiveCents = 0;
@@ -359,4 +402,70 @@ export const getMyBalances = async (userId: string) => {
     toReceive: fromCents(toReceiveCents),
     netBalance: fromCents(toReceiveCents - toPayCents),
   };
+};
+
+// ---------------------------------------------------------------------------
+// SETTLE UP
+// ---------------------------------------------------------------------------
+
+// What we send back for each settle-up payment
+const settlementSelect = {
+  id: true,
+  amount: true,
+  createdAt: true,
+  groupId: true,
+  fromUser: { select: { id: true, name: true, email: true } },
+  toUser: { select: { id: true, name: true, email: true } },
+} as const;
+
+// Record that the logged-in user (fromUserId) paid money back to another member.
+// Used by: POST /api/groups/:groupId/settlements
+export const createSettlement = async (
+  groupId: string,
+  fromUserId: string,
+  toUserId: string,
+  amount: string | number
+) => {
+  // 1. I must be in the group (throws GROUP_ACCESS_DENIED)
+  await ensureGroupMember(groupId, fromUserId);
+
+  // 2. Can't pay yourself
+  if (toUserId === fromUserId) {
+    throw new Error("CANNOT_PAY_YOURSELF");
+  }
+
+  // 3. The person I pay must be in the same group
+  const receiver = await prisma.groupMember.findUnique({
+    where: { userId_groupId: { userId: toUserId, groupId } },
+  });
+
+  if (!receiver) {
+    throw new Error("RECEIVER_NOT_GROUP_MEMBER");
+  }
+
+  // 4. Validate amount (throws INVALID_AMOUNT)
+  const cents = toCents(amount);
+
+  // 5. Save it
+  return await prisma.settlement.create({
+    data: {
+      groupId,
+      fromUserId,
+      toUserId,
+      amount: new Prisma.Decimal(fromCents(cents)),
+    },
+    select: settlementSelect,
+  });
+};
+
+// All settle-up payments of a group, newest first.
+// Used by: GET /api/groups/:groupId/settlements
+export const getGroupSettlements = async (groupId: string, userId: string) => {
+  await ensureGroupMember(groupId, userId);
+
+  return await prisma.settlement.findMany({
+    where: { groupId },
+    select: settlementSelect,
+    orderBy: { createdAt: "desc" },
+  });
 };

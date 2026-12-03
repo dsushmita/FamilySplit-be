@@ -2,11 +2,13 @@ import { Router } from "express";
 import { authenticate } from "../middleware/auth.middleware";
 import {
   addExpense,
+  addSettlement,
   getAllExpenses,
   getBalances,
   getRecent,
   listGroupBalances,
   listGroupExpenses,
+  listGroupSettlements,
   removeExpense,
 } from "../controllers/expense.controller";
 
@@ -21,6 +23,12 @@ router.get("/:groupId/expenses", authenticate, listGroupExpenses);
 
 // Every member's balance in one group  ->  GET /api/groups/:groupId/balances
 router.get("/:groupId/balances", authenticate, listGroupBalances);
+
+// Settle up: I pay a member back  ->  POST /api/groups/:groupId/settlements
+router.post("/:groupId/settlements", authenticate, addSettlement);
+
+// Payment history of one group  ->  GET /api/groups/:groupId/settlements
+router.get("/:groupId/settlements", authenticate, listGroupSettlements);
 
 export default router;
 

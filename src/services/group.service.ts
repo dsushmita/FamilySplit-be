@@ -1,4 +1,5 @@
 import { prisma } from "../lib/prisma";
+import { getGroupBalances } from "./expense.service";
 
 // Create a group and add the logged-in user as its first member.
 export const createNewGroup = async (name: string, userId: string) => {
@@ -127,5 +128,58 @@ export const getGroupMembers = async (
     orderBy: {
       joinedAt: "asc",
     },
+  });
+};
+
+/**
+ * Remove a member from a group, or leave a group yourself.
+ * Used by: DELETE /api/groups/:groupId/members/:userId
+ *
+ * Rules:
+ *   - You can always remove YOURSELF (= leave the group)
+ *   - Only the group creator can remove OTHER people
+ *   - The creator can't be removed / can't leave (they own the group)
+ *   - The person's balance must be 0.00 (all debts settled first)
+ */
+export const removeGroupMember = async (
+  groupId: string,
+  memberUserId: string,   // the person being removed
+  currentUserId: string   // the logged-in user
+) => {
+  // 1. Group must exist
+  const group = await prisma.group.findUnique({ where: { id: groupId } });
+
+  if (!group) {
+    throw new Error("GROUP_NOT_FOUND");
+  }
+
+  // 2. Removing someone else? Only the creator can do that.
+  const isLeaving = memberUserId === currentUserId;
+
+  if (!isLeaving && group.createdById !== currentUserId) {
+    throw new Error("NOT_GROUP_CREATOR");
+  }
+
+  // 3. The creator stays in the group
+  if (memberUserId === group.createdById) {
+    throw new Error("CANNOT_REMOVE_CREATOR");
+  }
+
+  // 4. Load everyone's balance (also checks that I am a member -> GROUP_ACCESS_DENIED)
+  const balances = await getGroupBalances(groupId, currentUserId);
+  const member = balances.find((item) => item.user.id === memberUserId);
+
+  if (!member) {
+    throw new Error("MEMBER_NOT_FOUND");
+  }
+
+  // 5. Balance must be exactly 0 ("0.00"), otherwise money would be lost
+  if (Number(member.balance) !== 0) {
+    throw new Error("BALANCE_NOT_SETTLED");
+  }
+
+  // 6. Delete the membership (the user and their old expenses stay)
+  await prisma.groupMember.delete({
+    where: { userId_groupId: { userId: memberUserId, groupId } },
   });
 };

@@ -5,6 +5,7 @@ import {
   createNewGroup,
   getGroupMembers,
   getUserGroups,
+  removeGroupMember,
 } from "../services/group.service";
 
 // Validate the group name and create a group for the authenticated user.
@@ -234,5 +235,59 @@ export const getMembers = async (req: Request, res: Response) => {
     return res.status(500).json({
       message: "Failed to retrieve group members",
     });
+  }
+};
+
+// Remove a member, or leave the group (when :userId is me)
+//   ->  DELETE /api/groups/:groupId/members/:userId
+export const removeMember = async (req: Request, res: Response) => {
+  try {
+    const currentUserId = res.locals.userId;
+    const { groupId, userId: memberUserId } = req.params;
+
+    if (typeof currentUserId !== "string") {
+      return res.status(401).json({ message: "Authentication required" });
+    }
+
+    if (typeof groupId !== "string" || !groupId.trim()) {
+      return res.status(400).json({ message: "Group ID is required" });
+    }
+
+    if (typeof memberUserId !== "string" || !memberUserId.trim()) {
+      return res.status(400).json({ message: "Member ID is required" });
+    }
+
+    await removeGroupMember(groupId, memberUserId, currentUserId);
+
+    const isLeaving = memberUserId === currentUserId;
+
+    return res.status(200).json({
+      message: isLeaving ? "You left the group" : "Member removed successfully",
+    });
+  } catch (error) {
+    if (error instanceof Error) {
+      switch (error.message) {
+        case "GROUP_NOT_FOUND":
+          return res.status(404).json({ message: "Group not found" });
+
+        case "GROUP_ACCESS_DENIED":
+          return res.status(403).json({ message: "You are not a member of this group" });
+
+        case "NOT_GROUP_CREATOR":
+          return res.status(403).json({ message: "Only the group creator can remove members" });
+
+        case "CANNOT_REMOVE_CREATOR":
+          return res.status(400).json({ message: "The group creator can't leave or be removed" });
+
+        case "MEMBER_NOT_FOUND":
+          return res.status(404).json({ message: "This person is not in the group" });
+
+        case "BALANCE_NOT_SETTLED":
+          return res.status(400).json({ message: "Balance must be settled ($0.00) before leaving" });
+      }
+    }
+
+    console.error("Remove member error:", error);
+    return res.status(500).json({ message: "Failed to remove member" });
   }
 };

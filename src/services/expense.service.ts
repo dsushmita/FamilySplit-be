@@ -206,6 +206,62 @@ export const getExpenseById = async (expenseId: string, userId: string) => {
   return expense;
 };
 
+// Edit an expense's description and amount. Only the person who paid it can edit it.
+// Used by: PUT /api/expenses/:expenseId
+//
+// The split is recalculated between the SAME people as before
+// (people who joined the group later are not added to an old expense).
+export const updateExpense = async (
+  expenseId: string,
+  userId: string,
+  description: string,
+  amount: string | number
+) => {
+  // 1. Load the expense with the people in its split
+  const expense = await prisma.expense.findUnique({
+    where: { id: expenseId },
+    select: { id: true, paidById: true, splits: { select: { userId: true } } },
+  });
+
+  if (!expense) {
+    throw new Error("EXPENSE_NOT_FOUND");
+  }
+
+  // 2. Only the payer can edit
+  if (expense.paidById !== userId) {
+    throw new Error("NOT_EXPENSE_PAYER");
+  }
+
+  // 3. Validate description and amount (toCents throws INVALID_AMOUNT)
+  if (typeof description !== "string" || !description.trim()) {
+    throw new Error("INVALID_DESCRIPTION");
+  }
+
+  const totalCents = toCents(amount);
+
+  // 4. New equal shares for the same people (sorted, like createExpense)
+  const userIds = expense.splits.map((split) => split.userId).sort();
+  const splits = splitEqually(totalCents, userIds).map(({ userId, cents }) => ({
+    userId,
+    amount: new Prisma.Decimal(fromCents(cents)),
+  }));
+
+  // 5. Save in ONE database operation:
+  //    update the expense, delete the old splits, create the new ones
+  return await prisma.expense.update({
+    where: { id: expenseId },
+    data: {
+      description: description.trim(),
+      amount: new Prisma.Decimal(fromCents(totalCents)),
+      splits: {
+        deleteMany: {},    // remove all old splits of this expense
+        create: splits,    // add the recalculated splits
+      },
+    },
+    select: expenseSelect,
+  });
+};
+
 // Delete an expense. Only the person who paid it can delete it.
 // Its splits are deleted automatically because of onDelete: Cascade in the schema.
 export const deleteExpense = async (expenseId: string, userId: string) => {

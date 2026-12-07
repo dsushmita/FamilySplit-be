@@ -4,11 +4,13 @@ import {
   createExpense,
   createSettlement,
   deleteExpense,
+  getExpenseById,
   getGroupBalances,
   getGroupExpenses,
   getGroupSettlements,
   getMyBalances,
   getRecentExpenses,
+  updateExpense,
 } from "../services/expense.service";
 
 export const addExpense = async (req: Request, res: Response) => {
@@ -353,5 +355,93 @@ export const listGroupSettlements = async (req: Request, res: Response) => {
 
     console.error("Get settlements error:", error);
     return res.status(500).json({ message: "Failed to fetch settlements" });
+  }
+};
+
+// One expense (for the Edit page)  ->  GET /api/expenses/:expenseId
+export const getExpense = async (req: Request, res: Response) => {
+  try {
+    const userId = res.locals.userId;
+    const expenseId = req.params.expenseId;
+
+    if (typeof userId !== "string") {
+      return res.status(401).json({ message: "Authentication required" });
+    }
+
+    if (typeof expenseId !== "string" || !expenseId.trim()) {
+      return res.status(400).json({ message: "Expense ID is required" });
+    }
+
+    const expense = await getExpenseById(expenseId, userId);
+
+    return res.status(200).json({
+      message: "Expense retrieved successfully",
+      expense,
+    });
+  } catch (error) {
+    if (error instanceof Error) {
+      switch (error.message) {
+        case "EXPENSE_NOT_FOUND":
+          return res.status(404).json({ message: "Expense not found" });
+
+        case "GROUP_ACCESS_DENIED":
+          return res.status(403).json({ message: "You are not a member of this group" });
+      }
+    }
+
+    console.error("Get expense error:", error);
+    return res.status(500).json({ message: "Failed to fetch expense" });
+  }
+};
+
+// Edit an expense (only the payer)  ->  PUT /api/expenses/:expenseId
+// Body: { "description": "Dinner", "amount": 120.5 }
+export const editExpense = async (req: Request, res: Response) => {
+  try {
+    const userId = res.locals.userId;
+    const expenseId = req.params.expenseId;
+    const { description, amount } = req.body ?? {};
+
+    if (typeof userId !== "string") {
+      return res.status(401).json({ message: "Authentication required" });
+    }
+
+    if (typeof expenseId !== "string" || !expenseId.trim()) {
+      return res.status(400).json({ message: "Expense ID is required" });
+    }
+
+    if (typeof description !== "string" || !description.trim()) {
+      return res.status(400).json({ message: "Description is required" });
+    }
+
+    if (typeof amount !== "number" && typeof amount !== "string") {
+      return res.status(400).json({ message: "Amount is required" });
+    }
+
+    const expense = await updateExpense(expenseId, userId, description, amount);
+
+    return res.status(200).json({
+      message: "Expense updated successfully",
+      expense,
+    });
+  } catch (error) {
+    if (error instanceof Error) {
+      switch (error.message) {
+        case "EXPENSE_NOT_FOUND":
+          return res.status(404).json({ message: "Expense not found" });
+
+        case "NOT_EXPENSE_PAYER":
+          return res.status(403).json({ message: "Only the person who paid can edit this expense" });
+
+        case "INVALID_DESCRIPTION":
+          return res.status(400).json({ message: "Invalid expense description" });
+
+        case "INVALID_AMOUNT":
+          return res.status(400).json({ message: "Amount must be a positive number with max 2 decimals" });
+      }
+    }
+
+    console.error("Update expense error:", error);
+    return res.status(500).json({ message: "Failed to update expense" });
   }
 };

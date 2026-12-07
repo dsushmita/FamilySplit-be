@@ -3,6 +3,8 @@ import { authenticate } from "../middleware/auth.middleware";
 import {
   addExpense,
   addSettlement,
+  editExpense,
+  getExpense,
   getAllExpenses,
   getBalances,
   getRecent,
@@ -43,6 +45,13 @@ expenseListRouter.get("/recent", authenticate, getRecent);
 
 // My balances in all groups  ->  GET /api/expenses/balances
 expenseListRouter.get("/balances", authenticate, getBalances);
+
+// One expense (for the Edit page)  ->  GET /api/expenses/:expenseId
+// Must stay BELOW "/recent" and "/balances", or Express would treat "recent" as an expenseId
+expenseListRouter.get("/:expenseId", authenticate, getExpense);
+
+// Edit an expense (only the payer)  ->  PUT /api/expenses/:expenseId
+expenseListRouter.put("/:expenseId", authenticate, editExpense);
 
 // Delete an expense (only the payer)  ->  DELETE /api/expenses/:expenseId
 expenseListRouter.delete("/:expenseId", authenticate, removeExpense);

@@ -525,3 +525,28 @@ export const getGroupSettlements = async (groupId: string, userId: string) => {
     orderBy: { createdAt: "desc" },
   });
 };
+
+// Undo a payment recorded by mistake. Only the person who PAID can delete it.
+// Used by: DELETE /api/groups/:groupId/settlements/:settlementId
+// Balances update automatically, because they are calculated from the remaining payments.
+export const deleteSettlement = async (
+  groupId: string,
+  settlementId: string,
+  userId: string
+) => {
+  const settlement = await prisma.settlement.findUnique({
+    where: { id: settlementId },
+    select: { id: true, groupId: true, fromUserId: true },
+  });
+
+  // Not found, or it belongs to a different group than the URL says
+  if (!settlement || settlement.groupId !== groupId) {
+    throw new Error("SETTLEMENT_NOT_FOUND");
+  }
+
+  if (settlement.fromUserId !== userId) {
+    throw new Error("NOT_SETTLEMENT_PAYER");
+  }
+
+  await prisma.settlement.delete({ where: { id: settlementId } });
+};

@@ -4,6 +4,7 @@ import {
   createExpense,
   createSettlement,
   deleteExpense,
+  deleteSettlement,
   getExpenseById,
   getGroupBalances,
   getGroupExpenses,
@@ -355,6 +356,44 @@ export const listGroupSettlements = async (req: Request, res: Response) => {
 
     console.error("Get settlements error:", error);
     return res.status(500).json({ message: "Failed to fetch settlements" });
+  }
+};
+
+// Undo a payment (only the person who paid)
+//   ->  DELETE /api/groups/:groupId/settlements/:settlementId
+export const removeSettlement = async (req: Request, res: Response) => {
+  try {
+    const userId = res.locals.userId;
+    const { groupId, settlementId } = req.params;
+
+    if (typeof userId !== "string") {
+      return res.status(401).json({ message: "Authentication required" });
+    }
+
+    if (typeof groupId !== "string" || !groupId.trim()) {
+      return res.status(400).json({ message: "Group ID is required" });
+    }
+
+    if (typeof settlementId !== "string" || !settlementId.trim()) {
+      return res.status(400).json({ message: "Payment ID is required" });
+    }
+
+    await deleteSettlement(groupId, settlementId, userId);
+
+    return res.status(200).json({ message: "Payment deleted successfully" });
+  } catch (error) {
+    if (error instanceof Error) {
+      switch (error.message) {
+        case "SETTLEMENT_NOT_FOUND":
+          return res.status(404).json({ message: "Payment not found" });
+
+        case "NOT_SETTLEMENT_PAYER":
+          return res.status(403).json({ message: "Only the person who paid can delete this payment" });
+      }
+    }
+
+    console.error("Delete settlement error:", error);
+    return res.status(500).json({ message: "Failed to delete payment" });
   }
 };
 

@@ -12,6 +12,7 @@ import {
   listGroupExpenses,
   listGroupSettlements,
   removeExpense,
+  removeSettlement,
 } from "../controllers/expense.controller";
 
 
@@ -31,6 +32,9 @@ router.post("/:groupId/settlements", authenticate, addSettlement);
 
 // Payment history of one group  ->  GET /api/groups/:groupId/settlements
 router.get("/:groupId/settlements", authenticate, listGroupSettlements);
+
+// Undo a payment (only the payer)  ->  DELETE /api/groups/:groupId/settlements/:settlementId
+router.delete("/:groupId/settlements/:settlementId", authenticate, removeSettlement);
 
 export default router;
 

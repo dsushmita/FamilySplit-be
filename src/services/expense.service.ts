@@ -108,14 +108,59 @@ const expenseSelect = {
 // Service functions (exported, used by the controller)
 // ---------------------------------------------------------------------------
 
-// Create an expense and split it equally between ALL group members.
+// One person's exact share, sent by the frontend for a custom split
+export type CustomSplit = { userId: string; amount: string | number };
+
+// Check a custom split and convert it to cents.
+// Rules: every person is in the group, nobody twice, every amount valid,
+// and the shares add up EXACTLY to the total.
+const buildCustomSplits = (
+  customSplits: CustomSplit[],
+  memberIds: string[],
+  totalCents: number
+) => {
+  if (customSplits.length === 0) {
+    throw new Error("INVALID_SPLITS");
+  }
+
+  const seen = new Set<string>();
+  let sumCents = 0;
+
+  const result = customSplits.map((split) => {
+    if (!memberIds.includes(split.userId)) {
+      throw new Error("SPLIT_USER_NOT_MEMBER");
+    }
+
+    if (seen.has(split.userId)) {
+      throw new Error("INVALID_SPLITS"); // same person twice
+    }
+    seen.add(split.userId);
+
+    const cents = toCents(split.amount); // throws INVALID_AMOUNT
+    sumCents += cents;
+
+    return { userId: split.userId, cents };
+  });
+
+  // e.g. total 100.00 but shares 60 + 30 = 90 -> error
+  if (sumCents !== totalCents) {
+    throw new Error("SPLITS_TOTAL_MISMATCH");
+  }
+
+  return result;
+};
+
+// Create an expense.
+//   no customSplits -> split equally between ALL group members (as before)
+//   customSplits    -> use the exact amount for each person
 // Used by: POST /api/groups/:groupId/expenses
 export const createExpense = async (
   groupId: string,
   paidById: string,
   description: string,
   amount: number,
-  currentUserId: string
+  currentUserId: string,
+  customSplits?: CustomSplit[]
 ) => {
   // 1. Check whether the group exists (and load its members)
   const group = await prisma.group.findUnique({
@@ -153,10 +198,15 @@ export const createExpense = async (
     throw new Error("NO_GROUP_MEMBERS");
   }
 
-  // 6. Calculate equal shares in cents.
-  // Sort by user ID so the leftover cents always go to the same people.
-  const userIds = group.members.map((member) => member.userId).sort();
-  const splits = splitEqually(totalCents, userIds).map(({ userId, cents }) => ({
+  // 6. Work out each person's share in cents.
+  const memberIds = group.members.map((member) => member.userId);
+
+  const shares = customSplits
+    ? buildCustomSplits(customSplits, memberIds, totalCents)
+    // Equal split. Sort by user ID so the leftover cents always go to the same people.
+    : splitEqually(totalCents, [...memberIds].sort());
+
+  const splits = shares.map(({ userId, cents }) => ({
     userId,
     amount: new Prisma.Decimal(fromCents(cents)),
   }));
@@ -220,7 +270,7 @@ export const updateExpense = async (
   // 1. Load the expense with the people in its split
   const expense = await prisma.expense.findUnique({
     where: { id: expenseId },
-    select: { id: true, paidById: true, splits: { select: { userId: true } } },
+    select: { id: true, paidById: true, amount: true, splits: { select: { userId: true } } },
   });
 
   if (!expense) {
@@ -239,7 +289,17 @@ export const updateExpense = async (
 
   const totalCents = toCents(amount);
 
-  // 4. New equal shares for the same people (sorted, like createExpense)
+  // 4a. Amount didn't change? Only update the description and KEEP the old shares.
+  //     (so a custom split is not reset to an equal split)
+  if (totalCents === decimalToCents(expense.amount)) {
+    return await prisma.expense.update({
+      where: { id: expenseId },
+      data: { description: description.trim() },
+      select: expenseSelect,
+    });
+  }
+
+  // 4b. Amount changed -> new equal shares for the same people (sorted, like createExpense)
   const userIds = expense.splits.map((split) => split.userId).sort();
   const splits = splitEqually(totalCents, userIds).map(({ userId, cents }) => ({
     userId,

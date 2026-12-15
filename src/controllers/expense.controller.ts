@@ -23,7 +23,8 @@ export const addExpense = async (req: Request, res: Response) => {
     const groupId = req.params.groupId;
 
     // Get expense details from request body
-    const { description, amount, paidById } = req.body ?? {};
+    // splits is optional: [{ userId, amount }] for a custom split
+    const { description, amount, paidById, splits } = req.body ?? {};
 
     // Check authentication
     if (typeof currentUserId !== "string") {
@@ -64,13 +65,31 @@ export const addExpense = async (req: Request, res: Response) => {
       });
     }
 
-    // Call expense service
+    // Validate the custom split shape (if sent): an array of { userId: string, amount }
+    if (splits !== undefined) {
+      const validShape =
+        Array.isArray(splits) &&
+        splits.every(
+          (split) =>
+            typeof split?.userId === "string" &&
+            (typeof split?.amount === "number" || typeof split?.amount === "string")
+        );
+
+      if (!validShape) {
+        return res.status(400).json({
+          message: "Splits must be a list of { userId, amount }",
+        });
+      }
+    }
+
+    // Call expense service (splits undefined -> equal split)
     const expense = await createExpense(
       groupId,
       paidById,
       description,
       amount,
-      currentUserId
+      currentUserId,
+      splits
     );
 
     return res.status(201).json({
@@ -108,6 +127,21 @@ export const addExpense = async (req: Request, res: Response) => {
         case "NO_GROUP_MEMBERS":
           return res.status(400).json({
             message: "Group has no members",
+          });
+
+        case "INVALID_SPLITS":
+          return res.status(400).json({
+            message: "Add at least one person, and each person only once",
+          });
+
+        case "SPLIT_USER_NOT_MEMBER":
+          return res.status(400).json({
+            message: "Everyone in the split must belong to this group",
+          });
+
+        case "SPLITS_TOTAL_MISMATCH":
+          return res.status(400).json({
+            message: "The split amounts must add up to the total",
           });
       }
     }

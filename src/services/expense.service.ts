@@ -265,12 +265,19 @@ export const updateExpense = async (
   expenseId: string,
   userId: string,
   description: string,
-  amount: string | number
+  amount: string | number,
+  customSplits?: CustomSplit[] // optional: new exact amount per person
 ) => {
   // 1. Load the expense with the people in its split
   const expense = await prisma.expense.findUnique({
     where: { id: expenseId },
-    select: { id: true, paidById: true, amount: true, splits: { select: { userId: true } } },
+    select: {
+      id: true,
+      paidById: true,
+      amount: true,
+      groupId: true,
+      splits: { select: { userId: true } },
+    },
   });
 
   if (!expense) {
@@ -288,6 +295,41 @@ export const updateExpense = async (
   }
 
   const totalCents = toCents(amount);
+
+  // 4. Custom split sent -> save exactly those amounts
+  if (customSplits) {
+    // Allowed people: current group members + people already in this expense
+    // (so someone who left the group can still keep their old share)
+    const members = await prisma.groupMember.findMany({
+      where: { groupId: expense.groupId },
+      select: { userId: true },
+    });
+    const allowedIds = [
+      ...new Set([
+        ...members.map((member) => member.userId),
+        ...expense.splits.map((split) => split.userId),
+      ]),
+    ];
+
+    // Same checks as createExpense (throws INVALID_SPLITS / SPLIT_USER_NOT_MEMBER / SPLITS_TOTAL_MISMATCH)
+    const shares = buildCustomSplits(customSplits, allowedIds, totalCents);
+
+    return await prisma.expense.update({
+      where: { id: expenseId },
+      data: {
+        description: description.trim(),
+        amount: new Prisma.Decimal(fromCents(totalCents)),
+        splits: {
+          deleteMany: {}, // remove all old splits
+          create: shares.map(({ userId, cents }) => ({
+            userId,
+            amount: new Prisma.Decimal(fromCents(cents)),
+          })),
+        },
+      },
+      select: expenseSelect,
+    });
+  }
 
   // 4a. Amount didn't change? Only update the description and KEEP the old shares.
   //     (so a custom split is not reset to an equal split)

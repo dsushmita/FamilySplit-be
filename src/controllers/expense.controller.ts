@@ -12,7 +12,32 @@ import {
   getMyBalances,
   getRecentExpenses,
   updateExpense,
+  type CustomSplit,
 } from "../services/expense.service";
+
+// Check the custom split shape: an array of { userId: string, amount: number | string }
+// Used by addExpense and editExpense.
+const isValidSplitsShape = (splits: unknown): splits is CustomSplit[] =>
+  Array.isArray(splits) &&
+  splits.every(
+    (split) =>
+      typeof split?.userId === "string" &&
+      (typeof split?.amount === "number" || typeof split?.amount === "string")
+  );
+
+// Turn the custom split errors from the service into a 400 message (or null if it's another error)
+const customSplitErrorMessage = (code: string) => {
+  switch (code) {
+    case "INVALID_SPLITS":
+      return "Add at least one person, and each person only once";
+    case "SPLIT_USER_NOT_MEMBER":
+      return "Everyone in the split must belong to this group";
+    case "SPLITS_TOTAL_MISMATCH":
+      return "The split amounts must add up to the total";
+    default:
+      return null;
+  }
+};
 
 export const addExpense = async (req: Request, res: Response) => {
   try {
@@ -65,21 +90,11 @@ export const addExpense = async (req: Request, res: Response) => {
       });
     }
 
-    // Validate the custom split shape (if sent): an array of { userId: string, amount }
-    if (splits !== undefined) {
-      const validShape =
-        Array.isArray(splits) &&
-        splits.every(
-          (split) =>
-            typeof split?.userId === "string" &&
-            (typeof split?.amount === "number" || typeof split?.amount === "string")
-        );
-
-      if (!validShape) {
-        return res.status(400).json({
-          message: "Splits must be a list of { userId, amount }",
-        });
-      }
+    // Validate the custom split shape (if sent)
+    if (splits !== undefined && !isValidSplitsShape(splits)) {
+      return res.status(400).json({
+        message: "Splits must be a list of { userId, amount }",
+      });
     }
 
     // Call expense service (splits undefined -> equal split)
@@ -129,20 +144,11 @@ export const addExpense = async (req: Request, res: Response) => {
             message: "Group has no members",
           });
 
-        case "INVALID_SPLITS":
-          return res.status(400).json({
-            message: "Add at least one person, and each person only once",
-          });
+      }
 
-        case "SPLIT_USER_NOT_MEMBER":
-          return res.status(400).json({
-            message: "Everyone in the split must belong to this group",
-          });
-
-        case "SPLITS_TOTAL_MISMATCH":
-          return res.status(400).json({
-            message: "The split amounts must add up to the total",
-          });
+      const splitMessage = customSplitErrorMessage(error.message);
+      if (splitMessage) {
+        return res.status(400).json({ message: splitMessage });
       }
     }
 
@@ -473,7 +479,8 @@ export const editExpense = async (req: Request, res: Response) => {
   try {
     const userId = res.locals.userId;
     const expenseId = req.params.expenseId;
-    const { description, amount } = req.body ?? {};
+    // splits is optional: [{ userId, amount }] to change each person's share
+    const { description, amount, splits } = req.body ?? {};
 
     if (typeof userId !== "string") {
       return res.status(401).json({ message: "Authentication required" });
@@ -491,7 +498,11 @@ export const editExpense = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "Amount is required" });
     }
 
-    const expense = await updateExpense(expenseId, userId, description, amount);
+    if (splits !== undefined && !isValidSplitsShape(splits)) {
+      return res.status(400).json({ message: "Splits must be a list of { userId, amount }" });
+    }
+
+    const expense = await updateExpense(expenseId, userId, description, amount, splits);
 
     return res.status(200).json({
       message: "Expense updated successfully",
@@ -511,6 +522,11 @@ export const editExpense = async (req: Request, res: Response) => {
 
         case "INVALID_AMOUNT":
           return res.status(400).json({ message: "Amount must be a positive number with max 2 decimals" });
+      }
+
+      const splitMessage = customSplitErrorMessage(error.message);
+      if (splitMessage) {
+        return res.status(400).json({ message: splitMessage });
       }
     }
 

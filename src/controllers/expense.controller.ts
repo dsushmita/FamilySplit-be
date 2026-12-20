@@ -13,6 +13,7 @@ import {
   getRecentExpenses,
   updateExpense,
   type CustomSplit,
+  EXPENSE_CATEGORIES,
 } from "../services/expense.service";
 
 // Check the custom split shape: an array of { userId: string, amount: number | string }
@@ -34,6 +35,11 @@ const customSplitErrorMessage = (code: string) => {
       return "Everyone in the split must belong to this group";
     case "SPLITS_TOTAL_MISMATCH":
       return "The split amounts must add up to the total";
+    // Not about splits, but also a 400 shared by add and edit
+    case "INVALID_DATE":
+      return "Date must be a real day (YYYY-MM-DD) and not in the future";
+    case "INVALID_CATEGORY":
+      return `Category must be one of: ${EXPENSE_CATEGORIES.join(", ")}`;
     default:
       return null;
   }
@@ -49,7 +55,8 @@ export const addExpense = async (req: Request, res: Response) => {
 
     // Get expense details from request body
     // splits is optional: [{ userId, amount }] for a custom split
-    const { description, amount, paidById, splits } = req.body ?? {};
+    // date ("2026-12-18") and category ("food") are optional too
+    const { description, amount, paidById, splits, date, category } = req.body ?? {};
 
     // Check authentication
     if (typeof currentUserId !== "string") {
@@ -104,7 +111,8 @@ export const addExpense = async (req: Request, res: Response) => {
       description,
       amount,
       currentUserId,
-      splits
+      splits,
+      { date, category } // checked in the service
     );
 
     return res.status(201).json({
@@ -480,7 +488,7 @@ export const editExpense = async (req: Request, res: Response) => {
     const userId = res.locals.userId;
     const expenseId = req.params.expenseId;
     // splits is optional: [{ userId, amount }] to change each person's share
-    const { description, amount, splits } = req.body ?? {};
+    const { description, amount, splits, date, category } = req.body ?? {};
 
     if (typeof userId !== "string") {
       return res.status(401).json({ message: "Authentication required" });
@@ -502,7 +510,10 @@ export const editExpense = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "Splits must be a list of { userId, amount }" });
     }
 
-    const expense = await updateExpense(expenseId, userId, description, amount, splits);
+    const expense = await updateExpense(expenseId, userId, description, amount, splits, {
+      date,
+      category,
+    });
 
     return res.status(200).json({
       message: "Expense updated successfully",

@@ -70,7 +70,13 @@ model Expense {
   id          String   @id @default(uuid())
   description String
   amount      Decimal  @db.Decimal(12, 2)
-  createdAt   DateTime @default(now())
+  createdAt   DateTime @default(now()) // when it was SAVED in the app
+
+  // When the expense HAPPENED (the user picks it, e.g. dinner last Friday)
+  spentAt     DateTime @default(now())
+
+  // food, groceries, rent, travel... (the allowed list is checked in the service)
+  category    String   @default("other")
 
   groupId String
   group   Group @relation(fields: [groupId], references: [id], onDelete: Cascade)

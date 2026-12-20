@@ -93,6 +93,8 @@ const expenseSelect = {
   description: true,
   amount: true,
   createdAt: true,
+  spentAt: true,
+  category: true,
   groupId: true,
   paidBy: { select: { id: true, name: true, email: true } },
   splits: {
@@ -103,6 +105,70 @@ const expenseSelect = {
     },
   },
 } as const;
+
+// ---------------------------------------------------------------------------
+// Expense date & category
+// ---------------------------------------------------------------------------
+
+// The categories the app understands (the frontend shows an icon for each)
+export const EXPENSE_CATEGORIES = [
+  "food",
+  "groceries",
+  "rent",
+  "utilities",
+  "transport",
+  "travel",
+  "entertainment",
+  "shopping",
+  "health",
+  "other",
+] as const;
+
+// Optional extra details for an expense, as sent by the frontend
+export type ExpenseExtras = { date?: unknown; category?: unknown };
+
+// Check the optional date and category, and turn them into database values.
+// Anything left out stays undefined, so Prisma keeps the default / old value.
+//   date:     "2026-12-18" (YYYY-MM-DD), not more than 1 day in the future
+//   category: one of EXPENSE_CATEGORIES
+const parseExpenseExtras = ({ date, category }: ExpenseExtras) => {
+  let spentAt: Date | undefined;
+
+  if (date !== undefined) {
+    // Exactly YYYY-MM-DD, e.g. "2026-12-18"
+    if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw new Error("INVALID_DATE");
+    }
+
+    // Noon UTC, so the day doesn't shift in any time zone (Sydney, Kathmandu...)
+    spentAt = new Date(`${date}T12:00:00.000Z`);
+
+    // "2026-02-31" is not a real day -> JavaScript moves it to March, so compare back
+    if (Number.isNaN(spentAt.getTime()) || spentAt.toISOString().slice(0, 10) !== date) {
+      throw new Error("INVALID_DATE");
+    }
+
+    // No expenses far in the future (1 day of slack for time zones)
+    const tomorrow = Date.now() + 24 * 60 * 60 * 1000;
+    if (spentAt.getTime() > tomorrow) {
+      throw new Error("INVALID_DATE");
+    }
+  }
+
+  let validCategory: string | undefined;
+
+  if (category !== undefined) {
+    if (
+      typeof category !== "string" ||
+      !(EXPENSE_CATEGORIES as readonly string[]).includes(category)
+    ) {
+      throw new Error("INVALID_CATEGORY");
+    }
+    validCategory = category;
+  }
+
+  return { spentAt, category: validCategory };
+};
 
 // ---------------------------------------------------------------------------
 // Service functions (exported, used by the controller)
@@ -160,8 +226,12 @@ export const createExpense = async (
   description: string,
   amount: number,
   currentUserId: string,
-  customSplits?: CustomSplit[]
+  customSplits?: CustomSplit[],
+  extras: ExpenseExtras = {} // optional { date, category }
 ) => {
+  // 0. Check date & category first (throws INVALID_DATE / INVALID_CATEGORY)
+  const { spentAt, category } = parseExpenseExtras(extras);
+
   // 1. Check whether the group exists (and load its members)
   const group = await prisma.group.findUnique({
     where: { id: groupId },
@@ -214,6 +284,8 @@ export const createExpense = async (
   // 7. Save expense and splits in one database operation
   return await prisma.expense.create({
     data: {
+      spentAt,  // undefined -> database default (now)
+      category, // undefined -> database default ("other")
       description: description.trim(),
       amount: new Prisma.Decimal(fromCents(totalCents)),
       groupId,
@@ -236,7 +308,8 @@ export const getGroupExpenses = async (groupId: string, userId: string) => {
   return await prisma.expense.findMany({
     where: { groupId },
     select: expenseSelect,
-    orderBy: { createdAt: "desc" },
+    // By the date it happened; same day -> the one saved last comes first
+    orderBy: [{ spentAt: "desc" }, { createdAt: "desc" }],
   });
 };
 
@@ -266,8 +339,12 @@ export const updateExpense = async (
   userId: string,
   description: string,
   amount: string | number,
-  customSplits?: CustomSplit[] // optional: new exact amount per person
+  customSplits?: CustomSplit[], // optional: new exact amount per person
+  extras: ExpenseExtras = {}    // optional { date, category }
 ) => {
+  // 0. Check date & category (undefined = keep the old value)
+  const { spentAt, category } = parseExpenseExtras(extras);
+
   // 1. Load the expense with the people in its split
   const expense = await prisma.expense.findUnique({
     where: { id: expenseId },
@@ -319,6 +396,8 @@ export const updateExpense = async (
       data: {
         description: description.trim(),
         amount: new Prisma.Decimal(fromCents(totalCents)),
+        spentAt,
+        category,
         splits: {
           deleteMany: {}, // remove all old splits
           create: shares.map(({ userId, cents }) => ({
@@ -336,7 +415,7 @@ export const updateExpense = async (
   if (totalCents === decimalToCents(expense.amount)) {
     return await prisma.expense.update({
       where: { id: expenseId },
-      data: { description: description.trim() },
+      data: { description: description.trim(), spentAt, category },
       select: expenseSelect,
     });
   }
@@ -355,6 +434,8 @@ export const updateExpense = async (
     data: {
       description: description.trim(),
       amount: new Prisma.Decimal(fromCents(totalCents)),
+      spentAt,
+      category,
       splits: {
         deleteMany: {},    // remove all old splits of this expense
         create: splits,    // add the recalculated splits
@@ -485,7 +566,7 @@ export const getRecentExpenses = async (userId: string, limit?: number) => {
       ...expenseSelect,                          // same fields as other expense APIs
       group: { select: { id: true, name: true } }, // + group name for the card
     },
-    orderBy: { createdAt: "desc" }, // newest first
+    orderBy: [{ spentAt: "desc" }, { createdAt: "desc" }], // newest first (by date it happened)
     take: limit,                    // undefined = no limit
   });
 };

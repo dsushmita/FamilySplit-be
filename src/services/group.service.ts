@@ -183,3 +183,53 @@ export const removeGroupMember = async (
     where: { userId_groupId: { userId: memberUserId, groupId } },
   });
 };
+
+// Find a group and check that the logged-in user created it.
+// Used by renameGroup and deleteGroup.
+const ensureGroupCreator = async (groupId: string, userId: string) => {
+  const group = await prisma.group.findUnique({ where: { id: groupId } });
+
+  if (!group) {
+    throw new Error("GROUP_NOT_FOUND");
+  }
+
+  if (group.createdById !== userId) {
+    throw new Error("NOT_GROUP_CREATOR");
+  }
+
+  return group;
+};
+
+// Rename a group. Only the creator can do it.
+// Used by: PATCH /api/groups/:groupId
+export const renameGroup = async (groupId: string, name: string, userId: string) => {
+  await ensureGroupCreator(groupId, userId);
+
+  return await prisma.group.update({
+    where: { id: groupId },
+    data: { name },
+    select: { id: true, name: true, createdAt: true, createdById: true },
+  });
+};
+
+/**
+ * Delete a whole group. Only the creator can do it,
+ * and only when EVERY member's balance is 0.00 (otherwise debts would disappear).
+ * Used by: DELETE /api/groups/:groupId
+ *
+ * The schema has onDelete: Cascade, so deleting the group also deletes its
+ * members, expenses (and their splits) and settlements automatically.
+ */
+export const deleteGroup = async (groupId: string, userId: string) => {
+  await ensureGroupCreator(groupId, userId);
+
+  // Everyone's balance in this group (also checks I'm a member)
+  const balances = await getGroupBalances(groupId, userId);
+  const someoneNotSettled = balances.some((member) => Number(member.balance) !== 0);
+
+  if (someoneNotSettled) {
+    throw new Error("GROUP_NOT_SETTLED");
+  }
+
+  await prisma.group.delete({ where: { id: groupId } });
+};

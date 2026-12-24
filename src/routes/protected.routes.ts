@@ -1,13 +1,14 @@
 import { Router } from "express"
 import { authenticate } from "../middleware/auth.middleware"
+import { changeMyPassword, getMyProfile, updateMyProfile } from "../controllers/user.controller"
 
 const router = Router()
 // Match the profile route, verify the JWT through middleware, then send the response if authentication succeeds.
 //this get has 3 parameter, first is /profile as ulr path, and authenticate is middleware function that veifiy the jwt
-//and the third paramater is req and res router handler function that send a request
-router.get("/profile", authenticate, (req, res) => {
-    return res.status(200).json({ message: "You are authenticated", userId: res.locals.userId, });
-});
+//and the third paramater is the handler function that sends the response
+router.get("/profile", authenticate, getMyProfile);               // my profile (+ userId)
+router.patch("/profile", authenticate, updateMyProfile);          // change my name
+router.put("/profile/password", authenticate, changeMyPassword);  // change my password
 
 export default router
 
